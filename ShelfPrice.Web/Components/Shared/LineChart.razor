@@ -1,0 +1,140 @@
+@* Daily line chart with hover read-out. Keyboard and screen-reader users get the table underneath. *@
+
+@if (Series.Count > 1)
+{
+    <ul class="legend">
+        @foreach (var s in Series)
+        {
+            <li><span class="key" style="background:@s.Color"></span>@s.Name</li>
+        }
+    </ul>
+}
+<div class="chart" @onmouseleave="() => hover = null">
+    <svg viewBox="0 0 @W @H" role="img" aria-label="@Label">
+        @foreach (var tick in ticks)
+        {
+            <line x1="@Left" x2="@(W - Right)" y1="@N(Y(tick))" y2="@N(Y(tick))" class="grid" />
+            @SvgText(Left - 8, Y(tick) + 4, "end", tick.ToString(TickFormat))
+        }
+        @for (var i = 0; i < Dates.Count; i += Math.Max(1, (Dates.Count - 1) / 5))
+        {
+            @SvgText(X(i), H - 6, i == 0 ? "start" : i >= Dates.Count - 2 ? "end" : "middle", Dates[i].ToString("d MMM"))
+        }
+        @if (Reference is { } r)
+        {
+            <line x1="@Left" x2="@(W - Right)" y1="@N(Y(r))" y2="@N(Y(r))" class="reference" />
+            @SvgText(W - Right, Y(r) - 6, "end", ReferenceLabel)
+        }
+        @foreach (var s in Enumerable.Reverse(Series))
+        {
+            <path d="@Path(s)" fill="none" stroke="@s.Color" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+        }
+        @if (hover is { } h)
+        {
+            <line x1="@N(X(h))" x2="@N(X(h))" y1="@Top" y2="@(H - Bottom)" class="cross" />
+            @foreach (var s in Series)
+            {
+                if (s.Values[h] is { } v)
+                {
+                    <circle cx="@N(X(h))" cy="@N(Y(v))" r="4.5" fill="@s.Color" class="dot" />
+                }
+            }
+        }
+        @for (var i = 0; i < Dates.Count; i++)
+        {
+            var at = i;
+            <rect x="@N(X(i) - Slot / 2)" y="0" width="@N(Slot + 0.5)" height="@H" fill="transparent" @onmouseover="() => hover = at" />
+        }
+    </svg>
+    @if (hover is { } p)
+    {
+        <div class="tip @(p > Dates.Count / 2 ? "flip" : "")" style="left:@N(X(p) / W * 100)%">
+            <span>@Fmt.Date(Dates[p])</span>
+            @foreach (var s in Series)
+            {
+                <div><span class="key" style="background:@s.Color"></span><b>@(s.Values[p]?.ToString(ValueFormat) ?? "–")</b> @s.Name</div>
+            }
+        </div>
+    }
+</div>
+<details>
+    <summary>Show as a table</summary>
+    <div class="scroll short">
+        <table>
+            <thead><tr><th>Date</th>@foreach (var s in Series) { <th class="num">@s.Name</th> }</tr></thead>
+            <tbody>
+                @for (var i = Dates.Count - 1; i >= 0; i--)
+                {
+                    var at = i;
+                    <tr><td>@Fmt.Date(Dates[at])</td>@foreach (var s in Series) { <td class="num">@(s.Values[at]?.ToString(ValueFormat) ?? "–")</td> }</tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</details>
+
+@code {
+    public record Line(string Name, string Color, List<decimal?> Values);
+
+    [Parameter, EditorRequired] public List<DateOnly> Dates { get; set; } = [];
+    [Parameter, EditorRequired] public List<Line> Series { get; set; } = [];
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string ValueFormat { get; set; } = "0.00";
+    [Parameter] public decimal? Reference { get; set; }
+    [Parameter] public string? ReferenceLabel { get; set; }
+
+    private const int W = 760, H = 260, Left = 48, Right = 12, Top = 12, Bottom = 28;
+
+    private int? hover;
+    private decimal min, max = 1;
+    private List<decimal> ticks = [];
+    private string TickFormat => ticks.All(t => t == Math.Truncate(t)) ? "0" : "0.0#";
+    private double Slot => (double)(W - Left - Right) / Math.Max(1, Dates.Count - 1);
+
+    protected override void OnParametersSet()
+    {
+        var values = Series.SelectMany(s => s.Values).OfType<decimal>().ToList();
+        if (Reference is { } r) values.Add(r);
+        if (values.Count == 0) values.Add(0);
+
+        var low = values.Min();
+        var span = Math.Max(values.Max() - low, 0.4m);
+        var rough = (double)span / 4;
+        var unit = Math.Pow(10, Math.Floor(Math.Log10(rough)));
+        var step = (decimal)(unit * (new[] { 1.0, 2, 5, 10 }).First(m => m * unit >= rough * 0.999));
+        min = Math.Floor(low / step) * step;
+        max = Math.Ceiling(values.Max() / step) * step;
+        if (max == min) max += step;
+        ticks = [];
+        for (var t = min; t <= max; t += step) ticks.Add(t);
+        hover = null;
+    }
+
+    private double X(int i) => Left + i * Slot;
+    private double Y(decimal v) => Top + (double)((max - v) / (max - min)) * (H - Top - Bottom);
+    private static string N(double v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    // Razor reserves the <text> tag, so SVG labels are built in code.
+    private static RenderFragment SvgText(double x, double y, string anchor, string? content) => builder =>
+    {
+        builder.OpenElement(0, "text");
+        builder.AddAttribute(1, "x", N(x));
+        builder.AddAttribute(2, "y", N(y));
+        builder.AddAttribute(3, "text-anchor", anchor);
+        builder.AddContent(4, content);
+        builder.CloseElement();
+    };
+
+    private string Path(Line s)
+    {
+        var path = new System.Text.StringBuilder();
+        var drawing = false;
+        for (var i = 0; i < s.Values.Count; i++)
+        {
+            if (s.Values[i] is not { } v) { drawing = false; continue; }
+            path.Append(drawing ? 'L' : 'M').Append(N(X(i))).Append(' ').Append(N(Y(v)));
+            drawing = true;
+        }
+        return path.ToString();
+    }
+}

@@ -1,0 +1,125 @@
+@page "/compare"
+@inject PriceStore Store
+
+<PageTitle>Compare prices · ShelfPrice</PageTitle>
+
+<header class="head">
+    <h1>Compare prices</h1>
+    <p class="muted">Same product and pack size at every shop, in @Fmt.Currency including VAT. The lowest price in each row is highlighted. Prices link to the page they were read from and can change at any time.</p>
+</header>
+
+<div class="filters">
+    <label>Search <input type="search" @bind="search" @bind:event="oninput" placeholder="Product, brand or SKU" /></label>
+    <label>Category
+        <select @bind="category">
+            <option value="">All categories</option>
+            @foreach (var c in items.Select(a => a.Product.Category).Distinct()) { <option value="@c">@c</option> }
+        </select>
+    </label>
+    <label>Position
+        <select @bind="position">
+            <option value="">All</option>
+            <option value="cheapest">@Retailers.Own.Name is cheapest</option>
+            <option value="dearer">Dearer than average</option>
+            <option value="cheaper">Cheaper than average</option>
+        </select>
+    </label>
+    <label>Sort by
+        <select @bind="sort">
+            <option value="">Category</option>
+            <option value="dear">Most overpriced first</option>
+            <option value="cheap">Cheapest against market first</option>
+            <option value="margin">Lowest margin first</option>
+        </select>
+    </label>
+</div>
+
+@{ var rows = Rows(); }
+<p class="muted" role="status">@rows.Count of @items.Count products</p>
+@if (rows.Count == 0)
+{
+    <section class="empty">
+        @if (items.Count == 0)
+        {
+            <p>There are no products yet.</p>
+            <a class="button" href="data">Add products</a>
+        }
+        else
+        {
+            <p>No products match these filters.</p>
+            <button @onclick="Clear">Clear filters</button>
+        }
+    </section>
+}
+else
+{
+    <div class="scroll">
+        <table class="compare">
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    @foreach (var r in shops.Prepend(Retailers.Own)) { <th class="num">@r.Name</th> }
+                    <th class="num">Index</th>
+                    <th class="num">Rank</th>
+                    <th class="num">Margin</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var a in rows)
+                {
+                    var best = a.Lowest is { } low ? Math.Min(low, a.Own?.Price ?? low) : (decimal?)null;
+                    <tr @key="a.Product.Sku">
+                        <td>
+                            <a href="@Fmt.ProductUrl(a.Product.Sku)">@a.Product.Brand @a.Product.Name</a>
+                            <small>@Fmt.Pack(a.Product)@(best is { } b ? $", from {Fmt.UnitPrice(a.Product, b)}" : "")</small>
+                        </td>
+                        @if (a.Own is null) { <td class="num muted">Not set</td> }
+                        else { <td class="num own @(a.Own.Price == best ? "best" : "")">@a.Own.Price.ToString("0.00")</td> }
+                        @foreach (var r in shops)
+                        {
+                            var o = a.Competitors.FirstOrDefault(x => x.RetailerId == r.Id);
+                            if (o is null) { <td class="num muted">–</td> }
+                            else if (!o.InStock) { <td class="num muted">Out of stock</td> }
+                            else { <td class="num @(o.Price == best ? "best" : "")">@if (o.SourceUrl is null) { @o.Price.ToString("0.00") } else { <a href="@o.SourceUrl" target="_blank" rel="noopener" title="@($"Seen {Fmt.Date(o.SeenOn)}. {o.Note}")">@o.Price.ToString("0.00")</a> }</td> }
+                        }
+                        <td class="num"><IndexTag Value="a.Index" /></td>
+                        <td class="num">@(a.Rank is null ? "–" : $"{a.Rank} of {a.Sellers}")</td>
+                        <td class="num">@Fmt.Percent(a.Margin)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<Analysis> items = [];
+    private string search = "", category = "", position = "", sort = "";
+
+    // Only shops we have prices for, so there are no empty columns.
+    private List<Retailer> shops = [];
+
+    protected override void OnInitialized()
+    {
+        items = Store.GetAnalyses();
+        shops = Retailers.Competitors.Where(r => items.Any(a => a.Competitors.Any(o => o.RetailerId == r.Id))).ToList();
+    }
+
+    private void Clear() => search = category = position = "";
+
+    private List<Analysis> Rows()
+    {
+        var term = search.Trim();
+        var rows = items.Where(a =>
+            (category == "" || a.Product.Category == category) &&
+            (term == "" || $"{a.Product.Brand} {a.Product.Name} {a.Product.Sku}".Contains(term, StringComparison.OrdinalIgnoreCase)) &&
+            position switch { "cheapest" => a.IsCheapest, "dearer" => a.Index > 100, "cheaper" => a.Index < 100, _ => true });
+        return (sort switch
+        {
+            "dear" => rows.OrderByDescending(a => a.Index ?? 0),
+            "cheap" => rows.OrderBy(a => a.Index ?? decimal.MaxValue),
+            "margin" => rows.OrderBy(a => a.Margin),
+            _ => rows,
+        }).ToList();
+    }
+}

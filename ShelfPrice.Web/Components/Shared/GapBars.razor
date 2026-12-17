@@ -1,0 +1,25 @@
+@* Bars around a zero line: left = we are cheaper, right = we are dearer. *@
+
+<div class="gap-key" aria-hidden="true"><span>← @Retailers.Own.Name cheaper</span><span>@Retailers.Own.Name dearer →</span></div>
+<ul class="gaps">
+    @foreach (var row in Rows)
+    {
+        <li tabindex="0">
+            <span>@row.Label</span>
+            <span class="track">
+                <span class="bar @(row.Value > 0 ? "dear" : "cheap")" style="width:@((Math.Abs(row.Value) / Max * 48).ToString("0.#"))%"></span>
+            </span>
+            <b>@Fmt.Signed(row.Value)</b>
+            <span class="tip">@row.Detail</span>
+        </li>
+    }
+</ul>
+
+@code {
+    public record Row(string Label, decimal Value, string Detail);
+
+    [Parameter, EditorRequired] public List<Row> Rows { get; set; } = [];
+
+    // At least 5% wide so tiny gaps don't look dramatic.
+    private decimal Max => Math.Max(5, Rows.Select(r => Math.Abs(r.Value)).DefaultIfEmpty().Max());
+}

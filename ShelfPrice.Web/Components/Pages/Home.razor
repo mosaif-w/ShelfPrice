@@ -1,0 +1,137 @@
+@page "/"
+@inject PriceStore Store
+
+<PageTitle>Overview · ShelfPrice</PageTitle>
+
+<header class="head">
+    <h1>@Retailers.Own.Name prices against the market</h1>
+    <p class="muted">@items.Count products, prices last collected @Fmt.Date(asOf)</p>
+</header>
+
+@if (compared.Count == 0)
+{
+    <section class="empty">
+        @if (items.Count == 0)
+        {
+            <p>There are no products yet.</p>
+            <a class="button" href="data">Add products and prices</a>
+        }
+        else
+        {
+            <h2>Nothing to compare yet</h2>
+            <p>No product has both a @Retailers.Own.Name price and a competitor price. Open a product to type one in, or import them.</p>
+            <div class="actions"><a class="button primary" href="compare">See products</a><a class="button" href="data">Import prices</a></div>
+        }
+    </section>
+}
+else
+{
+    <dl class="stats">
+        <div>
+            <dt>Price index</dt>
+            <dd>@index.ToString("0.0")</dd>
+            <p>@(Math.Abs(index - 100) < 0.05m ? "Level with" : $"{Math.Abs(index - 100):0.0}% {(index > 100 ? "dearer than" : "cheaper than")}") the competitor average</p>
+        </div>
+        <div>
+            <dt>Cheapest on</dt>
+            <dd>@compared.Count(a => a.IsCheapest) <small>of @compared.Count</small></dd>
+            <p>products, including ties</p>
+        </div>
+        <div>
+            <dt>Average margin</dt>
+            <dd>@Fmt.Percent(items.Average(a => a.Margin))</dd>
+            <p>after VAT, where the cost is known</p>
+        </div>
+        <div>
+            <dt>Price suggestions</dt>
+            <dd>@items.Count(a => a.Recommendation is not null)</dd>
+            <p><a href="repricing">Review suggestions</a></p>
+        </div>
+    </dl>
+
+    <div class="pair">
+        <section>
+            <h2>Gap to each competitor</h2>
+            <p class="muted">Average difference on products both have in stock</p>
+            <GapBars Rows="byRetailer" />
+        </section>
+        <section>
+            <h2>Gap by category</h2>
+            <p class="muted">Average difference from the competitor average</p>
+            <GapBars Rows="byCategory" />
+        </section>
+    </div>
+
+    @if (trend[0].Values.Count(v => v is not null) > 1)
+    {
+    <section>
+        <h2>Price index, last 90 days</h2>
+        <p class="muted">Above 100 means @Retailers.Own.Name was dearer than the competitor average. Includes competitors that are out of stock, so it can differ slightly from the figure above.</p>
+        <LineChart Dates="trendDates" Series="trend" ValueFormat="0.0" Reference="100" ReferenceLabel="Competitor average 100"
+                   Label="@($"{Retailers.Own.Name} price index over the last 90 days")" />
+    </section>
+    }
+
+    <section>
+        <h2>Where @Retailers.Own.Name is most overpriced</h2>
+        @if (overpriced.Count == 0)
+        {
+            <p>No product is dearer than the competitor average.</p>
+        }
+        else
+        {
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Product</th><th class="num">@Retailers.Own.Name</th><th class="num">Lowest</th><th>Lowest at</th><th class="num">Index</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in overpriced)
+                        {
+                            <tr>
+                                <td><a href="@Fmt.ProductUrl(a.Product.Sku)">@a.Product.Brand @a.Product.Name</a></td>
+                                <td class="num">@Fmt.Money(a.Own!.Price)</td>
+                                <td class="num">@Fmt.Money(a.Lowest!.Value)</td>
+                                <td>@Retailers.NameOf(a.LowestRetailerId!)</td>
+                                <td class="num"><IndexTag Value="a.Index" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private List<Analysis> items = [], compared = [], overpriced = [];
+    private List<GapBars.Row> byRetailer = [], byCategory = [];
+    private List<LineChart.Line> trend = [];
+    private List<DateOnly> trendDates = [];
+    private DateOnly asOf;
+    private decimal index;
+
+    protected override void OnInitialized()
+    {
+        items = Store.GetAnalyses();
+        asOf = Store.AsOf;
+        compared = items.Where(a => a.Index is not null).ToList();
+        if (compared.Count == 0) return;
+
+        index = compared.Average(a => a.Index!.Value);
+        overpriced = compared.Where(a => a.Index > 100).OrderByDescending(a => a.Index).Take(6).ToList();
+
+        foreach (var retailer in Retailers.Competitors)
+        {
+            var gaps = items.Where(a => a.Own is not null)
+                .SelectMany(a => a.Competitors.Where(o => o.RetailerId == retailer.Id && o.InStock)
+                    .Select(o => (a.Own!.Price / o.Price - 1) * 100)).ToList();
+            if (gaps.Count > 0) byRetailer.Add(new(retailer.Name, gaps.Average(), $"{gaps.Count} shared products; {Retailers.Own.Name} is cheaper on {gaps.Count(g => g < 0)}"));
+        }
+        byCategory = compared.GroupBy(a => a.Product.Category)
+            .Select(g => new GapBars.Row(g.Key, g.Average(a => a.Index!.Value) - 100, $"{g.Count()} products; average margin {Fmt.Percent(g.Average(a => a.Margin))}"))
+            .ToList();
+
+        var history = Store.GetIndexHistory(90);
+        trendDates = history.Select(h => h.Date).ToList();
+        trend = [new("Price index", "var(--series-1)", history.Select(h => h.Index).ToList())];
+    }
+}

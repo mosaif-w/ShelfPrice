@@ -1,0 +1,22 @@
+@inherits LayoutComponentBase
+
+<div class="shell">
+    <nav class="side" aria-label="Main">
+        <a class="logo" href="">ShelfPrice</a>
+        <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
+        <NavLink href="compare">Compare prices</NavLink>
+        <NavLink href="scan">Scan a product</NavLink>
+        <NavLink href="repricing">Price suggestions</NavLink>
+        <NavLink href="rules">Pricing rules</NavLink>
+        <NavLink href="data">Data</NavLink>
+    </nav>
+    <main>
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>

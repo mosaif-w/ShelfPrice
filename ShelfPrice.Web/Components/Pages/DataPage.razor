@@ -1,0 +1,155 @@
+@page "/data"
+@using System.ComponentModel.DataAnnotations
+@inject PriceStore Store
+@inject NavigationManager Nav
+@inject ProductLookup Lookup
+
+<PageTitle>Data · ShelfPrice</PageTitle>
+
+<header class="head">
+    <h1>Data</h1>
+    <p class="muted">Add the products you sell, then import what each shop charges for them.</p>
+</header>
+
+<section>
+    <h2>Import prices</h2>
+    <p>Upload a CSV file with the columns <code>sku</code>, <code>retailer</code> and <code>price</code>. <code>in_stock</code> (yes or no), <code>date</code> (2026-01-31), <code>source</code> (the page address) and <code>note</code> are optional. Shops are @string.Join(", ", Retailers.All.Select(r => r.Name)). Only compare the same pack size.</p>
+    <div class="actions">
+        <label class="button primary">Choose CSV file<InputFile OnChange="Import" accept=".csv,text/csv" /></label>
+        <a class="button" href="export/prices.csv" download data-enhance-nav="false">Download current prices</a>
+    </div>
+    @if (importMessage is not null) { <p class="notice" role="status">@importMessage</p> }
+    @if (importErrors.Count > 0)
+    {
+        <div class="error" role="alert">
+            <p>@importErrors.Count @(importErrors.Count == 1 ? "line was" : "lines were") not imported:</p>
+            <ul>
+                @foreach (var e in importErrors.Take(20)) { <li>@e</li> }
+                @if (importErrors.Count > 20) { <li>and @(importErrors.Count - 20) more</li> }
+            </ul>
+        </div>
+    }
+</section>
+
+<section>
+    <h2>Add a product</h2>
+    <EditForm Model="form" OnValidSubmit="Add" FormName="add-product">
+        <DataAnnotationsValidator />
+        <div class="fields">
+            <label>SKU <InputText @bind-Value="form.Sku" /><ValidationMessage For="() => form.Sku" /></label>
+            <label>Barcode (optional) <InputText @bind-Value="form.Barcode" inputmode="numeric" /></label>
+            <label>Name <InputText @bind-Value="form.Name" /><ValidationMessage For="() => form.Name" /></label>
+            <label>Brand <InputText @bind-Value="form.Brand" /><ValidationMessage For="() => form.Brand" /></label>
+            <label>Category <InputText @bind-Value="form.Category" list="categories" /><ValidationMessage For="() => form.Category" /></label>
+            <label>Pack size <InputNumber @bind-Value="form.PackSize" step="any" /><ValidationMessage For="() => form.PackSize" /></label>
+            <label>Unit
+                <InputSelect @bind-Value="form.Unit">
+                    <option value="g">grams</option><option value="ml">millilitres</option><option value="pc">pieces</option>
+                </InputSelect>
+            </label>
+            <label>Cost before VAT, if known (@Fmt.Currency) <InputNumber @bind-Value="form.Cost" step="0.01" /><ValidationMessage For="() => form.Cost" /></label>
+            <label>@Retailers.Own.Name price with VAT, if known (@Fmt.Currency) <InputNumber @bind-Value="form.Price" step="0.01" /><ValidationMessage For="() => form.Price" /></label>
+        </div>
+        <datalist id="categories">@foreach (var r in Store.GetRules()) { <option value="@r.Category"></option> }</datalist>
+        <button class="primary" type="submit">Add product</button>
+    </EditForm>
+    @if (addError is not null) { <p class="error" role="alert">@addError</p> }
+    @if (addMessage is not null) { <p class="notice" role="status">@addMessage</p> }
+</section>
+
+<section>
+    <h2>Start over</h2>
+    @if (confirm)
+    {
+        <p>This permanently deletes all products, prices, rules and history. Continue?</p>
+        <div class="actions">
+            <button class="danger" @onclick="Reset">Delete everything</button>
+            <button @onclick="() => confirm = false">Cancel</button>
+        </div>
+    }
+    else
+    {
+        <div class="actions"><button @onclick="() => confirm = true">Clear all data</button></div>
+    }
+</section>
+
+@code {
+    private const long MaxFile = 5 * 1024 * 1024;
+
+    private class Form
+    {
+        [Required(ErrorMessage = "Enter a SKU."), StringLength(40, ErrorMessage = "Use 40 characters or fewer."),
+         RegularExpression("^[A-Za-z0-9_-]+$", ErrorMessage = "Use only letters, digits, - and _.")]
+        public string Sku { get; set; } = "";
+        [Required(ErrorMessage = "Enter a name."), StringLength(120, ErrorMessage = "Use 120 characters or fewer.")]
+        public string Name { get; set; } = "";
+        public string? Barcode { get; set; }
+        [Required(ErrorMessage = "Enter a brand."), StringLength(60, ErrorMessage = "Use 60 characters or fewer.")]
+        public string Brand { get; set; } = "";
+        [Required(ErrorMessage = "Enter a category."), StringLength(60, ErrorMessage = "Use 60 characters or fewer.")]
+        public string Category { get; set; } = "";
+        [Required(ErrorMessage = "Enter the pack size."), Range(0.01, 1_000_000, ErrorMessage = "Enter a size above zero.")]
+        public decimal? PackSize { get; set; }
+        public string Unit { get; set; } = "g";
+        [Range(0, 100_000, ErrorMessage = "Enter a cost from 0 to 100,000.")]
+        public decimal? Cost { get; set; }
+        [Range(0.01, 100_000, ErrorMessage = "Enter a price above zero.")]
+        public decimal? Price { get; set; }
+    }
+
+    private Form form = new();
+    private string? addError, addMessage, importMessage;
+    private List<string> importErrors = [];
+    private bool confirm;
+
+    [SupplyParameterFromQuery] private string? Barcode { get; set; }
+
+    // Arriving from the scan page: fill in what the product database knows.
+    protected override async Task OnInitializedAsync()
+    {
+        if (Barcodes.Normalize(Barcode) is not { } code) return;
+        form.Barcode = form.Sku = code;
+        try
+        {
+            if (await Lookup.FindAsync(code) is not { } d) return;
+            form.Name = d.Name ?? "";
+            form.Brand = d.Brand ?? "";
+            form.PackSize = d.PackSize;
+            form.Unit = d.Unit ?? form.Unit;
+            addMessage = "Details filled in from Open Food Facts. Check them against the pack, then add the category, cost and price.";
+        }
+        catch (HttpRequestException) { addError = "The product details couldn't be fetched. Fill them in by hand."; }
+    }
+
+    private async Task Import(InputFileChangeEventArgs e)
+    {
+        importMessage = null;
+        importErrors = [];
+        if (e.File.Size > MaxFile) { importMessage = "That file is over 5 MB. Split it into smaller files."; return; }
+
+        using var reader = new StreamReader(e.File.OpenReadStream(MaxFile));
+        var text = await reader.ReadToEndAsync();
+        var skus = Store.GetAnalyses().Select(a => a.Product.Sku).ToHashSet();
+        var result = PriceCsv.Read(text, skus, PriceStore.Today);
+        Store.Import(result.Offers);
+        importErrors = result.Errors;
+        importMessage = $"{result.Offers.Count} {(result.Offers.Count == 1 ? "price" : "prices")} imported from {e.File.Name}.";
+    }
+
+    private void Add()
+    {
+        addError = addMessage = null;
+        string? barcode = null;
+        if (!string.IsNullOrWhiteSpace(form.Barcode) && (barcode = Barcodes.Normalize(form.Barcode)) is null) { addError = "That barcode isn't valid. Check the digits."; return; }
+        var product = new Product(form.Sku, form.Name.Trim(), form.Brand.Trim(), form.Category.Trim(), form.PackSize!.Value, form.Unit, form.Cost, barcode);
+        if (!Store.AddProduct(product, form.Price)) { addError = "That SKU or barcode is already used by another product."; return; }
+        addMessage = $"{product.Name} added. Import competitor prices for SKU {product.Sku} to compare it.";
+        form = new() { Category = form.Category, Unit = form.Unit };
+    }
+
+    private void Reset()
+    {
+        Store.ReplaceAll();
+        Nav.NavigateTo("data", forceLoad: true);
+    }
+}

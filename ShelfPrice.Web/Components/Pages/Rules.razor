@@ -1,0 +1,84 @@
+@page "/rules"
+@inject PriceStore Store
+
+<PageTitle>Pricing rules · ShelfPrice</PageTitle>
+
+<header class="head">
+    <h1>Pricing rules</h1>
+    <p class="muted">One rule per category. The minimum margin always wins, even when it means staying dearer than a competitor. Margins are after @PricingEngine.VatPercent% VAT.</p>
+</header>
+
+@if (rows.Count == 0)
+{
+    <section class="empty"><p>Rules appear here once you have products.</p><a class="button" href="data">Add products</a></section>
+}
+else
+{
+    <div class="scroll">
+        <table class="rules">
+            <thead><tr><th>Category</th><th>Strategy</th><th>Offset %</th><th>Minimum margin %</th><th>Largest change %</th></tr></thead>
+            <tbody>
+                @foreach (var r in rows)
+                {
+                    <tr @key="r.Category">
+                        <td>@r.Category</td>
+                        <td>
+                            <select aria-label="@($"Strategy for {r.Category}")" @bind="r.Strategy">
+                                @foreach (var s in Enum.GetValues<Strategy>()) { <option value="@s">@Fmt.StrategyName(s)</option> }
+                            </select>
+                        </td>
+                        <td>
+                            @if (r.Strategy is Strategy.BeatLowest or Strategy.FollowAverage)
+                            {
+                                <input type="number" step="0.5" aria-label="@($"Offset for {r.Category}")" @bind="r.Offset" />
+                                <small>@(r.Strategy == Strategy.BeatLowest ? "below the lowest" : r.Offset < 0 ? "below average" : r.Offset > 0 ? "above average" : "at the average")</small>
+                            }
+                            else { <span class="muted">Not used</span> }
+                        </td>
+                        <td><input type="number" step="0.5" aria-label="@($"Minimum margin for {r.Category}")" @bind="r.MinMargin" /></td>
+                        <td><input type="number" step="0.5" aria-label="@($"Largest change for {r.Category}")" @bind="r.MaxChange" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (error is not null) { <p class="error" role="alert">@error</p> }
+    @if (message is not null) { <p class="notice" role="status">@message <a href="repricing">See suggestions</a></p> }
+    <div class="actions"><button class="primary" @onclick="Save">Save rules</button></div>
+}
+
+@code {
+    private class Row
+    {
+        public string Category = "";
+        public Strategy Strategy;
+        public decimal Offset, MinMargin, MaxChange;
+    }
+
+    private List<Row> rows = [];
+    private string? error, message;
+
+    protected override void OnInitialized() => rows = Store.GetRules().Select(r => new Row
+    {
+        Category = r.Category, Strategy = r.Strategy, Offset = Trim(r.OffsetPercent), MinMargin = Trim(r.MinMarginPercent), MaxChange = Trim(r.MaxChangePercent),
+    }).ToList();
+
+    // Drops trailing zeros (6.00 becomes 6) so the boxes are easier to read.
+    private static decimal Trim(decimal value) => value / 1.0000000000000000000000000000m;
+
+    private void Save()
+    {
+        message = null;
+        error = rows.Select(r =>
+            r.Strategy == Strategy.BeatLowest && r.Offset is < 0 or > 50 ? $"{r.Category}: the offset must be between 0 and 50."
+            : r.Offset is < -50 or > 50 ? $"{r.Category}: the offset must be between -50 and 50."
+            : r.MinMargin is < 0 or > 90 ? $"{r.Category}: the minimum margin must be between 0 and 90."
+            : r.MaxChange is < 0 or > 100 ? $"{r.Category}: the largest change must be between 0 and 100."
+            : null).FirstOrDefault(e => e is not null);
+        if (error is not null) return;
+
+        Store.SaveRules(rows.Select(r => new PricingRule(r.Category, r.Strategy, r.Offset, r.MinMargin, r.MaxChange)));
+        var count = Store.GetAnalyses().Count(a => a.Recommendation is not null);
+        message = $"Rules saved. They give {count} price {(count == 1 ? "suggestion" : "suggestions")}.";
+    }
+}

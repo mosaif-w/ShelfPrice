@@ -1,0 +1,12 @@
+@if (Value is { } v)
+{
+    <span class="index @(v > 103 ? "dear" : v < 97 ? "cheap" : "")" title="100 = competitor average">@v.ToString("0.0") <small>@(v > 103 ? "▲ dearer" : v < 97 ? "▼ cheaper" : "in line")</small></span>
+}
+else
+{
+    <span class="muted">No comparison</span>
+}
+
+@code {
+    [Parameter] public decimal? Value { get; set; }
+}

@@ -1,0 +1,262 @@
+@page "/scan"
+@inject PriceStore Store
+@inject ProductLookup Lookup
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Scan · ShelfPrice</PageTitle>
+
+<header class="head">
+    <h1>Scan a product</h1>
+    <p class="muted">Point the camera at the barcode, or type the number under it. A USB scanner works in the box too.</p>
+</header>
+
+<section>
+    <div class="viewer" hidden="@(!cameraOn)">
+        <video @ref="video" muted playsinline aria-label="Camera view"></video>
+        <span class="aim" aria-hidden="true"></span>
+    </div>
+    <div class="actions">
+        @if (cameraOn)
+        {
+            <button @onclick="StopCamera">Stop camera</button>
+            <span class="muted" role="status">Looking for a barcode…</span>
+        }
+        else
+        {
+            <button class="primary" disabled="@(module is null)" @onclick="StartCamera">Scan with camera</button>
+        }
+        <label class="button">Use a photo<input @ref="photo" type="file" accept="image/*" /></label>
+    </div>
+    <form class="actions" @onsubmit="Submit">
+        <label>Barcode number
+            <input @bind="typed" inputmode="numeric" autocomplete="off" maxlength="20" />
+        </label>
+        <button class="look" type="submit">Look up</button>
+    </form>
+    @if (problem is not null) { <p class="error" role="alert">@problem</p> }
+</section>
+
+@if (busy) { <p role="status">Looking up @current…</p> }
+else if (current is not null)
+{
+    <section class="found" aria-live="polite">
+        @if (details?.ImageUrl is { } image) { <img src="@image" alt="" /> }
+        <div>
+            <h2>@Title</h2>
+            <p class="muted">Barcode @current</p>
+            @if (details is not null)
+            {
+                <dl class="trial">
+                    <div><dt>Brand</dt><dd>@(details.Brand ?? "Not listed")</dd></div>
+                    <div><dt>Size</dt><dd>@(details.Quantity ?? "Not listed")</dd></div>
+                    <div><dt>Category</dt><dd>@(details.Categories ?? "Not listed")</dd></div>
+                </dl>
+                <p class="muted">Details from <a href="@details.SourceUrl" target="_blank" rel="noopener">Open Food Facts</a>, which is written by volunteers. Check them against the pack.</p>
+            }
+            else if (lookupFailed)
+            {
+                <p class="error">The product database can't be reached right now. <button @onclick="() => Find(current)">Try again</button></p>
+            }
+            else
+            {
+                <p>The public product database doesn't list this barcode.</p>
+            }
+        </div>
+    </section>
+
+    @if (match is not null)
+    {
+        <section>
+            <h2>Prices for @match.Product.Brand @match.Product.Name, @Fmt.Pack(match.Product)</h2>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Shop</th><th class="num">Price (@Fmt.Currency)</th><th>Seen</th></tr></thead>
+                    <tbody>
+                        @foreach (var o in match.Competitors.Concat(match.Own is null ? [] : [match.Own]).OrderBy(o => !o.InStock).ThenBy(o => o.Price))
+                        {
+                            <tr class="@(o == match.Own ? "own" : "")">
+                                <td>@if (o.SourceUrl is null) { @Retailers.NameOf(o.RetailerId) } else { <a href="@o.SourceUrl" target="_blank" rel="noopener">@Retailers.NameOf(o.RetailerId)</a> }</td>
+                                <td class="num">@o.Price.ToString("0.00")@if (!o.InStock) { <small>Out of stock</small> }</td>
+                                <td>@Fmt.Date(o.SeenOn)<small>@o.Note</small></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="actions">
+                <a class="button" href="@Fmt.ProductUrl(match.Product.Sku)">Open product</a>
+                <button @onclick="Unlink">Wrong product? Remove barcode</button>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section>
+            <h2>Not in your products yet</h2>
+            <p>Add it as a new product, or link the barcode to one you already have. Only link the exact same product and size.</p>
+            <div class="actions"><a class="button primary" href="data?barcode=@current">Add as new product</a></div>
+            @if (unlinked.Count > 0)
+            {
+                <div class="actions">
+                    <label>Existing product
+                        <select @bind="linkSku">
+                            <option value="">Choose a product</option>
+                            @foreach (var p in unlinked) { <option value="@p.Sku">@p.Brand @p.Name, @Fmt.Pack(p)</option> }
+                        </select>
+                    </label>
+                    <button class="look" disabled="@(linkSku == "")" @onclick="Link">Link barcode</button>
+                </div>
+            }
+        </section>
+    }
+}
+
+@code {
+    private ElementReference video, photo;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<Scan>? self;
+    private bool cameraOn, busy, lookupFailed;
+    private string typed = "", linkSku = "";
+    private string? problem, current;
+    private ProductDetails? details;
+    private Analysis? match;
+    private List<Product> unlinked = [];
+
+    private string Title => match is not null ? $"{match.Product.Brand} {match.Product.Name}" : details?.Name ?? "Product not found";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./scanner.js");
+            await module.InvokeVoidAsync("watchPhotos", photo, self);
+        }
+        catch (JSException) { problem = "The scanner could not load in this browser. You can still type the number."; }
+        catch (JSDisconnectedException) { return; }
+        StateHasChanged();
+    }
+
+    private async Task StartCamera()
+    {
+        problem = null;
+        cameraOn = true;
+        string? reason;
+        try { reason = await module!.InvokeAsync<string?>("start", Timeout.InfiniteTimeSpan, video, self); }
+        catch (JSException) { reason = "failed"; }
+        catch (JSDisconnectedException) { return; }
+        if (reason is null) return;
+        cameraOn = false;
+        problem = reason switch
+        {
+            "insecure" => "The browser only allows the camera on localhost or an https address. Use a photo or type the number instead.",
+            "denied" => "Camera access is blocked. Allow it in the browser's site settings, then try again.",
+            "missing" => "No camera was found. Use a photo or type the number instead.",
+            _ => "The camera couldn't be started. Another app may be using it.",
+        };
+    }
+
+    private async Task StopCamera()
+    {
+        cameraOn = false;
+        try { await module!.InvokeVoidAsync("stop"); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException) { } // nothing left to stop
+    }
+
+    [JSInvokable]
+    public async Task Scanned(string barcode)
+    {
+        cameraOn = false;
+        await Find(barcode);
+    }
+
+    [JSInvokable]
+    public void CameraFailed()
+    {
+        cameraOn = false;
+        problem = "The connection to the app was lost while scanning. Try again.";
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task PhotoRead(string? barcode)
+    {
+        if (cameraOn) await StopCamera();
+        if (barcode is not null) { await Find(barcode); return; }
+        Clear();
+        problem = "No barcode could be read in that photo. Try a closer, sharper one with the whole barcode in view.";
+        StateHasChanged();
+    }
+
+    private async Task Submit()
+    {
+        if (cameraOn) await StopCamera();
+        if (Barcodes.Normalize(typed) is { } barcode) { typed = ""; await Find(barcode); return; }
+        Clear();
+        problem = "That isn't a valid barcode. Check the digits; there should be 8, 12, 13 or 14.";
+    }
+
+    private void Clear()
+    {
+        current = null;
+        details = null;
+        match = null;
+    }
+
+    private async Task Find(string barcode)
+    {
+        Clear();
+        problem = null;
+        lookupFailed = false;
+        current = barcode;
+        busy = true;
+        StateHasChanged();
+
+        LoadMatch();
+        ProductDetails? found = null;
+        var failed = false;
+        try { found = await Lookup.FindAsync(barcode); }
+        catch (HttpRequestException) { failed = true; }
+
+        if (current != barcode) return; // a newer scan has replaced this one
+        details = found;
+        lookupFailed = failed;
+        busy = false;
+        StateHasChanged();
+    }
+
+    private void LoadMatch()
+    {
+        match = Store.FindByBarcode(current!);
+        unlinked = match is null ? Store.GetAnalyses().Select(a => a.Product).Where(p => p.Barcode is null).ToList() : [];
+        linkSku = "";
+    }
+
+    private void Link()
+    {
+        if (!Store.SetBarcode(linkSku, current)) problem = "That barcode is already linked to another product.";
+        LoadMatch();
+    }
+
+    private void Unlink()
+    {
+        Store.SetBarcode(match!.Product.Sku, null);
+        LoadMatch();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (module is not null)
+            {
+                await module.InvokeVoidAsync("stop");
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { } // the browser tab is already gone
+        self?.Dispose();
+    }
+}

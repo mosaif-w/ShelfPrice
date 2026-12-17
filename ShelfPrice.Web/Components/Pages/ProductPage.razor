@@ -1,0 +1,206 @@
+@page "/product/{Sku}"
+@inject PriceStore Store
+
+@if (a is null)
+{
+    <PageTitle>Product not found · ShelfPrice</PageTitle>
+    <header class="head"><h1>Product not found</h1></header>
+    <p>No product has the SKU "@Sku". <a href="compare">Back to all products</a></p>
+}
+else
+{
+    <PageTitle>@a.Product.Name · ShelfPrice</PageTitle>
+    <header class="head">
+        <p><a href="compare">← All products</a></p>
+        <h1>@a.Product.Brand @a.Product.Name</h1>
+        <p class="muted">@Fmt.Pack(a.Product), @a.Product.Category, SKU @a.Product.Sku@(a.Product.Barcode is { } b ? $", barcode {b}" : "")</p>
+    </header>
+
+    <dl class="stats">
+        @if (a.Own is { } own)
+        {
+            <div><dt>@Retailers.Own.Name price</dt><dd>@Fmt.Money(own.Price)</dd><p>@Fmt.UnitPrice(a.Product, own.Price)</p></div>
+        }
+        else
+        {
+            <div><dt>@Retailers.Own.Name price</dt><dd>Not set</dd><p>Add it below to compare</p></div>
+        }
+        <div>
+            <dt>Lowest competitor</dt>
+            <dd>@(a.Lowest is { } low ? Fmt.Money(low) : "None")</dd>
+            <p>@(a.LowestRetailerId is { } cheapest ? Retailers.NameOf(cheapest) : "no competitor price yet")</p>
+        </div>
+        <div>
+            <dt>Price index</dt>
+            <dd>@(a.Index?.ToString("0.0") ?? "–")</dd>
+            <p>@(a.Rank is null ? $"needs a {Retailers.Own.Name} price" : $"100 is the average; rank {a.Rank} of {a.Sellers}")</p>
+        </div>
+        <div>
+            <dt>Margin</dt>
+            <dd>@Fmt.Percent(a.Margin)</dd>
+            <p>@(a.Product.Cost is { } c ? $"on a cost of {Fmt.Money(c)}" : "needs your cost")</p>
+        </div>
+    </dl>
+
+    <section class="suggest">
+        @if (a.Recommendation is { } rec)
+        {
+            <div>
+                <h2>Suggested price: @Fmt.Money(rec.Price)</h2>
+                <p>@rec.Reason. Margin would be @Fmt.Percent(PricingEngine.MarginPercent(rec.Price, a.Product.Cost)).</p>
+            </div>
+            <button class="primary" @onclick="() => Accept(rec.Price, rec.Reason)">Accept price</button>
+        }
+        else
+        {
+            <div>
+                <h2>No price suggestion</h2>
+                <p>@WhyNot</p>
+            </div>
+        }
+    </section>
+    @if (message is not null) { <p class="notice" role="status">@message</p> }
+
+    <div class="pair">
+        <section>
+            <h2>Current offers</h2>
+            @if (offers.Count == 0)
+            {
+                <p>No prices yet.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table>
+                        <thead><tr><th>Shop</th><th class="num">Price</th><th>Checked</th></tr></thead>
+                        <tbody>
+                            @foreach (var o in offers)
+                            {
+                                <tr class="@(o.RetailerId == Retailers.OwnId ? "own" : "")">
+                                    <td>@if (o.SourceUrl is null) { @Retailers.NameOf(o.RetailerId) } else { <a href="@o.SourceUrl" target="_blank" rel="noopener">@Retailers.NameOf(o.RetailerId)</a> }</td>
+                                    <td class="num">@o.Price.ToString("0.00")@if (!o.InStock) { <small>Out of stock</small> }</td>
+                                    <td>@Fmt.Date(o.SeenOn)<small>@o.Note</small></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <h2>Add a competitor price</h2>
+            <p class="muted">Type in the price on the shelf, with VAT, for this exact pack size.</p>
+            <label>Shop
+                <select @bind="shop">
+                    <option value="">Choose a shop</option>
+                    @foreach (var r in Retailers.Competitors) { <option value="@r.Id">@r.Name</option> }
+                </select>
+            </label>
+            <label>Price seen today (@Fmt.Currency)
+                <input type="number" step="0.01" min="0.01" max="100000" @bind="seen" @bind:event="oninput" />
+            </label>
+            <button disabled="@(shop == "" || seen is null || Math.Round(seen.Value, 2) is <= 0 or > 100_000)" @onclick="SaveSeen">Save competitor price</button>
+        </section>
+        <section>
+            <h2>Your price and cost</h2>
+            <label>@Retailers.Own.Name price with VAT (@Fmt.Currency)
+                <input type="number" step="0.01" min="0.01" max="100000" @bind="trial" @bind:event="oninput" />
+            </label>
+            @if (trial is > 0)
+            {
+                <dl class="trial">
+                    <div><dt>Price index</dt><dd>@(PricingEngine.Index(trial.Value, a.Average)?.ToString("0.0") ?? "–")</dd></div>
+                    <div><dt>Competitors that would be cheaper</dt><dd>@(PricingEngine.Rank(trial.Value, a.Competitors) - 1)</dd></div>
+                    <div><dt>Margin</dt><dd>@Fmt.Percent(PricingEngine.MarginPercent(trial.Value, a.Product.Cost))</dd></div>
+                </dl>
+                @if (PricingEngine.MarginPercent(trial.Value, a.Product.Cost) < 0) { <p class="error">This price is below cost.</p> }
+            }
+            <button disabled="@(!CanSavePrice)" @onclick="SavePrice">Save price</button>
+            <label>Your cost before VAT (@Fmt.Currency)
+                <input type="number" step="0.01" min="0" max="100000" @bind="cost" @bind:event="oninput" />
+            </label>
+            <button disabled="@(cost == a.Product.Cost || cost is < 0 or > 100_000)" @onclick="SaveCost">Save cost</button>
+        </section>
+    </div>
+
+    @if (days > 1)
+    {
+        <section>
+            <h2>Price history, last 90 days</h2>
+            <p class="muted">Shelf price in @Fmt.Currency</p>
+            <LineChart Dates="dates" Series="lines" Label="@($"Price history for {a.Product.Name}")" />
+        </section>
+    }
+    else if (offers.Count > 0)
+    {
+        <p class="muted">A price history chart appears once prices have been collected on more than one day.</p>
+    }
+}
+
+@code {
+    [Parameter] public string Sku { get; set; } = "";
+
+    private Analysis? a;
+    private List<Offer> offers = [];
+    private List<DateOnly> dates = [];
+    private List<LineChart.Line> lines = [];
+    private int days;
+    private decimal? trial, cost, seen;
+    private string shop = "";
+    private string? message;
+
+    private bool CanSavePrice => trial is { } t && Math.Round(t, 2) is > 0 and <= 100_000 && Math.Round(t, 2) != a!.Own?.Price;
+
+    private string WhyNot =>
+        a!.Average is null ? "No competitor has this in stock."
+        : a.Own is null ? $"Add the {Retailers.Own.Name} price first."
+        : a.Product.Cost is null ? "Add your cost first, so a suggestion can't go below your minimum margin."
+        : "The current price already fits this category's rule.";
+
+    protected override void OnParametersSet() { (message, shop, seen) = (null, "", null); Load(); }
+
+    private void Load()
+    {
+        a = Store.GetAnalysis(Sku);
+        if (a is null) return;
+        trial = a.Own?.Price;
+        cost = a.Product.Cost;
+        offers = a.Competitors.Concat(a.Own is null ? [] : [a.Own]).OrderBy(o => !o.InStock).ThenBy(o => o.Price).ToList();
+
+        var history = Store.GetHistory(Sku, 90);
+        lines = Retailers.All.Where(r => history.ContainsKey(r.Id))
+            .Select(r => new LineChart.Line(r.Name, r.Color, history[r.Id].Select(h => h.Price).ToList())).ToList();
+        dates = history.Values.FirstOrDefault()?.Select(h => h.Date).ToList() ?? [];
+        days = lines.Count == 0 ? 0 : lines.Max(l => l.Values.Count(v => v is not null));
+    }
+
+    private void SavePrice()
+    {
+        var price = Math.Round(trial!.Value, 2);
+        if (a!.Own is not null) { Accept(price, "Set by hand"); return; }
+        Store.Import([new(a.Product.Sku, Retailers.OwnId, price, true, PriceStore.Today, null, "Typed in")]);
+        Load();
+        message = $"{Retailers.Own.Name} price set to {Fmt.Money(price)}.";
+    }
+
+    private void SaveSeen()
+    {
+        var price = Math.Round(seen!.Value, 2);
+        Store.Import([new(a!.Product.Sku, shop, price, true, PriceStore.Today, null, "Seen in store")]);
+        Load();
+        message = $"{Retailers.NameOf(shop)} price saved: {Fmt.Money(price)}.";
+        (shop, seen) = ("", null);
+    }
+
+    private void SaveCost()
+    {
+        Store.SetCost(a!.Product.Sku, cost is { } c ? Math.Round(c, 2) : null);
+        Load();
+        message = "Cost saved.";
+    }
+
+    private void Accept(decimal price, string reason)
+    {
+        var done = Store.AcceptPrices([(a!.Product.Sku, a.Own!.Price, price, reason)]);
+        Load();
+        message = done == 1 ? $"Price changed to {Fmt.Money(price)}." : "The price had already changed, so nothing was saved. The latest figures are shown now.";
+    }
+}
