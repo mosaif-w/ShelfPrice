@@ -37,7 +37,7 @@ else
                         <td><input type="checkbox" aria-label="@($"Select {a.Product.Name}")" checked="@selected.Contains(sku)" @onchange="() => Toggle(sku)" /></td>
                         <td><a href="@Fmt.ProductUrl(sku)">@a.Product.Brand @a.Product.Name</a></td>
                         <td class="num">@a.Own!.Price.ToString("0.00")</td>
-                        <td class="num"><b>@rec.Price.ToString("0.00")</b></td>
+                        <td class="num"><b class="tag">@rec.Price.ToString("0.00")</b></td>
                         <td class="num">@Fmt.Signed((rec.Price / a.Own!.Price - 1) * 100)</td>
                         <td class="num">@(PricingEngine.Index(rec.Price, a.Average)?.ToString("0.0"))</td>
                         <td class="num">@Fmt.Percent(PricingEngine.MarginPercent(rec.Price, a.Product.Cost))</td>

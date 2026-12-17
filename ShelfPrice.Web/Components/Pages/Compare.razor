@@ -74,13 +74,13 @@ else
                             <small>@Fmt.Pack(a.Product)@(best is { } b ? $", from {Fmt.UnitPrice(a.Product, b)}" : "")</small>
                         </td>
                         @if (a.Own is null) { <td class="num muted">Not set</td> }
-                        else { <td class="num own @(a.Own.Price == best ? "best" : "")">@a.Own.Price.ToString("0.00")</td> }
+                        else { <td class="num own @(a.Own.Price == best ? "best" : "")"><span>@a.Own.Price.ToString("0.00")</span></td> }
                         @foreach (var r in shops)
                         {
                             var o = a.Competitors.FirstOrDefault(x => x.RetailerId == r.Id);
                             if (o is null) { <td class="num muted">–</td> }
-                            else if (!o.InStock) { <td class="num muted">Out of stock</td> }
-                            else { <td class="num @(o.Price == best ? "best" : "")">@if (o.SourceUrl is null) { @o.Price.ToString("0.00") } else { <a href="@o.SourceUrl" target="_blank" rel="noopener" title="@($"Seen {Fmt.Date(o.SeenOn)}. {o.Note}")">@o.Price.ToString("0.00")</a> }</td> }
+                            else if (!o.InStock) { <td class="num muted out">Out of stock</td> }
+                            else { <td class="num @(o.Price == best ? "best" : "")">@if (o.SourceUrl is null) { <span>@o.Price.ToString("0.00")</span> } else { <a href="@o.SourceUrl" target="_blank" rel="noopener" title="@($"Seen {Fmt.Date(o.SeenOn)}. {o.Note}")">@o.Price.ToString("0.00")</a> }</td> }
                         }
                         <td class="num"><IndexTag Value="a.Index" /></td>
                         <td class="num">@(a.Rank is null ? "–" : $"{a.Rank} of {a.Sellers}")</td>

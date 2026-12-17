@@ -26,12 +26,19 @@
 }
 else
 {
-    <dl class="stats">
-        <div>
-            <dt>Price index</dt>
-            <dd>@index.ToString("0.0")</dd>
-            <p>@(Math.Abs(index - 100) < 0.05m ? "Level with" : $"{Math.Abs(index - 100):0.0}% {(index > 100 ? "dearer than" : "cheaper than")}") the competitor average</p>
+    <section class="hero">
+        <div class="ticket"><span>Price index</span><strong>@index.ToString("0.0")</strong></div>
+        <div class="verdict">
+            <h2>@(Math.Abs(index - 100) < 0.05m ? "Level with" : $"{Math.Abs(index - 100):0.0}% {(index > 100 ? "dearer than" : "cheaper than")}") the competitor average</h2>
+            <div class="scale" aria-hidden="true">
+                <span class="run @(index > 100 ? "dear" : "cheap")" style="left:@N(Math.Min(Spot, 50))%;width:@N(Math.Abs(Spot - 50))%"></span>
+                <span class="pin" style="left:@N(Spot)%"></span>
+            </div>
+            <div class="ends" aria-hidden="true"><span>80, cheaper</span><span>100, same price</span><span>120, dearer</span></div>
         </div>
+    </section>
+
+    <dl class="stats">
         <div>
             <dt>Cheapest on</dt>
             <dd>@compared.Count(a => a.IsCheapest) <small>of @compared.Count</small></dd>
@@ -108,6 +115,10 @@ else
     private List<DateOnly> trendDates = [];
     private DateOnly asOf;
     private decimal index;
+
+    // Where the index sits on the 80 to 120 scale, as a percentage.
+    private decimal Spot => Math.Clamp((index - 80) / 40 * 100, 0, 100);
+    private static string N(decimal value) => value.ToString("0.##");
 
     protected override void OnInitialized()
     {

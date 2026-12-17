@@ -2,13 +2,14 @@
 
 <div class="shell">
     <nav class="side" aria-label="Main">
-        <a class="logo" href="">ShelfPrice</a>
-        <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
-        <NavLink href="compare">Compare prices</NavLink>
-        <NavLink href="scan">Scan a product</NavLink>
-        <NavLink href="repricing">Price suggestions</NavLink>
-        <NavLink href="rules">Pricing rules</NavLink>
-        <NavLink href="data">Data</NavLink>
+        <a class="logo" href=""><span class="mark" aria-hidden="true"></span>ShelfPrice</a>
+        @foreach (var item in Items)
+        {
+            <NavLink href="@item.Href" Match="@(item.Href == "" ? NavLinkMatch.All : NavLinkMatch.Prefix)">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="@item.Icon" /></svg>@item.Label
+            </NavLink>
+        }
+        <p class="demo">Demo data: made-up shops, products and prices</p>
     </nav>
     <main>
         @Body
@@ -20,3 +21,15 @@
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    private static readonly (string Href, string Label, string Icon)[] Items =
+    [
+        ("", "Overview", "M3 17V9M8 17V4M13 17v-6M18 17V7"),
+        ("compare", "Compare prices", "M3 5h14M3 10h14M3 15h14M8 3v14"),
+        ("scan", "Scan a product", "M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3M7 7v6M10 7v6M13 7v6"),
+        ("repricing", "Price suggestions", "M3 3h7l7 7-7 7-7-7zM6.5 6.5h.01"),
+        ("rules", "Pricing rules", "M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"),
+        ("data", "Data", "M10 3v9M6 9l4 4 4-4M3 14v3h14v-3"),
+    ];
+}

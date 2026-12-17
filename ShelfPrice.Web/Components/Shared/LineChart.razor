@@ -23,7 +23,7 @@
         @if (Reference is { } r)
         {
             <line x1="@Left" x2="@(W - Right)" y1="@N(Y(r))" y2="@N(Y(r))" class="reference" />
-            @SvgText(W - Right, Y(r) - 6, "end", ReferenceLabel)
+            @SvgText(W - Right, Y(r) - 6 < Top + 10 ? Y(r) + 16 : Y(r) - 6, "end", ReferenceLabel)
         }
         @foreach (var s in Enumerable.Reverse(Series))
         {

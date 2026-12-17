@@ -46,7 +46,7 @@ else
         @if (a.Recommendation is { } rec)
         {
             <div>
-                <h2>Suggested price: @Fmt.Money(rec.Price)</h2>
+                <h2>Suggested price: <span class="tag">@Fmt.Money(rec.Price)</span></h2>
                 <p>@rec.Reason. Margin would be @Fmt.Percent(PricingEngine.MarginPercent(rec.Price, a.Product.Cost)).</p>
             </div>
             <button class="primary" @onclick="() => Accept(rec.Price, rec.Reason)">Accept price</button>
@@ -86,18 +86,6 @@ else
                     </table>
                 </div>
             }
-            <h2>Add a competitor price</h2>
-            <p class="muted">Type in the price on the shelf, with VAT, for this exact pack size.</p>
-            <label>Shop
-                <select @bind="shop">
-                    <option value="">Choose a shop</option>
-                    @foreach (var r in Retailers.Competitors) { <option value="@r.Id">@r.Name</option> }
-                </select>
-            </label>
-            <label>Price seen today (@Fmt.Currency)
-                <input type="number" step="0.01" min="0.01" max="100000" @bind="seen" @bind:event="oninput" />
-            </label>
-            <button disabled="@(shop == "" || seen is null || Math.Round(seen.Value, 2) is <= 0 or > 100_000)" @onclick="SaveSeen">Save competitor price</button>
         </section>
         <section>
             <h2>Your price and cost</h2>
@@ -120,6 +108,23 @@ else
             <button disabled="@(cost == a.Product.Cost || cost is < 0 or > 100_000)" @onclick="SaveCost">Save cost</button>
         </section>
     </div>
+
+    <section>
+        <h2>Add a competitor price</h2>
+        <p class="muted">Type in the price on the shelf, with VAT, for this exact pack size.</p>
+        <div class="actions">
+            <label>Shop
+                <select @bind="shop">
+                    <option value="">Choose a shop</option>
+                    @foreach (var r in Retailers.Competitors) { <option value="@r.Id">@r.Name</option> }
+                </select>
+            </label>
+            <label>Price seen today (@Fmt.Currency)
+                <input type="number" step="0.01" min="0.01" max="100000" @bind="seen" @bind:event="oninput" />
+            </label>
+            <button class="look" disabled="@(shop == "" || seen is null || Math.Round(seen.Value, 2) is <= 0 or > 100_000)" @onclick="SaveSeen">Save competitor price</button>
+        </div>
+    </section>
 
     @if (days > 1)
     {

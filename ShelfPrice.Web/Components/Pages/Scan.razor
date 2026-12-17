@@ -28,7 +28,7 @@
         }
         <label class="button">Use a photo<input @ref="photo" type="file" accept="image/*" /></label>
     </div>
-    <form class="actions" @onsubmit="Submit">
+    <form class="actions barcode" @onsubmit="Submit">
         <label>Barcode number
             <input @bind="typed" inputmode="numeric" autocomplete="off" maxlength="20" />
         </label>
